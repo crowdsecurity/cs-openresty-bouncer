@@ -10,6 +10,8 @@ updates:
         patterns:
           - "*"
 
+  # Bumps the OpenResty base image pinned in the Dockerfile. Merging such a PR
+  # publishes the latest release on the new base (see publish-openresty-docker-images.yaml).
   - package-ecosystem: docker
     directory: /
     schedule:

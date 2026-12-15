@@ -1,57 +1,108 @@
 name: Publish openresty Docker image
 
+# Images are tagged v<openresty version>-<bouncer version>, e.g. v1.31.9.1-2-v1.2.5.
+# On release, the released version is published. When the OpenResty base pinned in the
+# Dockerfile is bumped on main, the latest release is published again on the new base.
+
 on:
   release:
     types:
       - released
       - prereleased
+  push:
+    branches:
+      - main
+    paths:
+      - Dockerfile
+  workflow_dispatch:
 
 permissions: {}
+
+# Never run two publishes at once: they could race to push `latest`.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  DOCKER_IMAGE: crowdsecurity/openresty
 
 jobs:
   push_to_registry:
     name: Push Docker image to Docker Hub
     runs-on: ubuntu-latest
+    if: ${{ github.repository_owner == 'crowdsecurity' }}
     environment: docker
     permissions:
-      contents: read # checkout
-    env:
-      DOCKER_IMAGE: crowdsecurity/openresty
+      contents: read # checkout, read releases
     steps:
       - name: Check out the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # to switch to the latest release tag
           persist-credentials: false
 
       - name: Prepare
         id: prep
         env:
-          VERSION: ${{ github.event.release.tag_name }}
-          IS_LATEST: ${{ github.event.action == 'released' }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          IS_RELEASED: ${{ github.event.action == 'released' }}
         run: |
           set -euo pipefail
-          TAGS="${DOCKER_IMAGE}:${VERSION}"
-          if [[ "$IS_LATEST" == "true" ]]; then
-            TAGS="${TAGS},${DOCKER_IMAGE}:latest"
+
+          # e.g. docker.io/openresty/openresty:1.31.9.1-2-alpine-fat@sha256:...
+          base=$(awk '$1 == "FROM" && $2 ~ /openresty\/openresty:/ { print $2; exit }' Dockerfile)
+          if [[ ! "$base" =~ :([0-9.]+-[0-9]+)-alpine-fat@sha256: ]]; then
+            echo "::error::Base image '${base}' is not pinned as <version>-<revision>-alpine-fat@<digest>"
+            exit 1
           fi
+          openresty="${BASH_REMATCH[1]}"
+
+          if [[ "$EVENT" == "release" ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            # Build the latest stable release on the base pinned on main.
+            version=$(gh release view --json tagName --jq .tagName)
+            git checkout -q "$version"
+            sed -i -E "s|^FROM [^ ]*openresty/openresty:[^ ]*|FROM ${base}|" Dockerfile
+          fi
+
+          tag="${DOCKER_IMAGE}:v${openresty}-${version}"
+          if docker buildx imagetools inspect "$tag" > /dev/null 2>&1; then
+            echo "::notice::${tag} already exists, skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          tags="$tag"
+          if [[ "$EVENT" == "release" ]]; then tags+=",${DOCKER_IMAGE}:${version}"; fi
+          if [[ "$EVENT" != "release" || "$IS_RELEASED" == "true" ]]; then tags+=",${DOCKER_IMAGE}:latest"; fi
+
           {
-            echo "tags=${TAGS}"
+            echo "version=${version}"
+            echo "tags=${tags}"
+            echo "base=${base}"
+            echo "revision=$(git rev-parse HEAD)"
             echo "created=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
+        if: ${{ !steps.prep.outputs.skip }}
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
+        if: ${{ !steps.prep.outputs.skip }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to DockerHub
+        if: ${{ !steps.prep.outputs.skip }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Build and push
+        if: ${{ !steps.prep.outputs.skip }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -60,6 +111,8 @@ jobs:
           tags: ${{ steps.prep.outputs.tags }}
           platforms: linux/amd64,linux/arm64
           labels: |
-            org.opencontainers.image.source=${{ github.event.repository.html_url }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.created=${{ steps.prep.outputs.created }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.prep.outputs.revision }}
+            org.opencontainers.image.version=${{ steps.prep.outputs.version }}
+            org.opencontainers.image.base.name=${{ steps.prep.outputs.base }}

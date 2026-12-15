@@ -1,6 +1,6 @@
 ARG BUILD_ENV=git
 
-FROM docker.io/openresty/openresty:alpine-fat AS with_deps
+FROM docker.io/openresty/openresty:1.31.9.1-2-alpine-fat@sha256:b261b945bfd1dd006ea0c2a996653d00d5d43bbc0feefd6e3e87ea700e838f4d AS with_deps
 COPY vendor/lua-resty-http/lib/ /usr/local/openresty/lualib/plugins/crowdsec/
 
 FROM with_deps AS git

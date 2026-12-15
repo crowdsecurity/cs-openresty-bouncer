@@ -7,6 +7,7 @@ CrowdSec OpenResty - an OpenResty with lua bouncer to use with Crowdsec.
 Before starting using docker image, you need to generate an API key from Crowdsec local API using cscli ([how to](https://docs.crowdsec.net/docs/user_guides/bouncers_configuration/)). And also provide the Crowdsec LAPI URL.
 
 The container is built from [the OpenResty official image](https://hub.docker.com/r/openresty/openresty).
+Images are tagged with both the OpenResty and the bouncer versions, e.g. `v1.31.9.1-2-v1.2.5` (OpenResty `1.31.9.1`, upstream image revision `2`, bouncer `v1.2.5`). When the OpenResty base image is updated, the latest bouncer release is published again under a new tag, and `latest` is moved to it.
 
 #### Run
 
